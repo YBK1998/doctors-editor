@@ -13,7 +13,8 @@
   --off-soft: #e6dfd7;
   --danger: #9b2c2c;
   --danger-soft: #f6dddd;
-  --tools: 60px;
+  --tools: calc(60px + env(safe-area-inset-top, 0px));
+  --pan: 0px; /* how far a phone's keyboard has pushed the page up; set in app.js */
   --bar: 58px;
   --gutter: max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
 }
@@ -43,9 +44,9 @@ main { max-width: 720px; margin: 0 auto; padding-bottom: 120px; }
 
 /* Always on screen. The colour reaches both edges of a wide window, the numbers stay over the list. */
 .tools {
-  position: sticky; top: 0; z-index: 4; height: var(--tools);
+  position: sticky; top: var(--pan); z-index: 4; height: var(--tools);
   display: grid; grid-template-columns: 58px repeat(3, minmax(0, 1fr)) minmax(118px, 2fr); align-items: center; gap: 4px;
-  padding: 0 var(--gutter); background: var(--text); color: var(--panel);
+  padding: env(safe-area-inset-top, 0px) var(--gutter) 0; background: var(--text); color: var(--panel);
   box-shadow: 0 0 0 100vmax var(--text); clip-path: inset(0 -100vmax);
 }
 .tools p { display: grid; justify-items: center; line-height: 1.25; white-space: nowrap; }
@@ -61,12 +62,12 @@ main { max-width: 720px; margin: 0 auto; padding-bottom: 120px; }
 .tools .full b, .tools .full span { color: #9fd8b6; }
 .tools .over b, .tools .over span { color: #ffb4a0; }
 
-/* While a doctor is being added the keyboard takes half the screen, so the search row makes room. */
-main:has(#new-form) .bar { position: static; }
-main:has(#new-form) .group > header { top: var(--tools); }
+/* While a doctor is being added and the keyboard takes half the screen, the search row makes room. */
+.short main:has(#new-form) .bar { position: static; }
+.short main:has(#new-form) .group > header { top: calc(var(--pan) + var(--tools)); }
 
 .bar {
-  position: sticky; top: var(--tools); z-index: 3; height: var(--bar);
+  position: sticky; top: calc(var(--pan) + var(--tools)); z-index: 3; height: var(--bar);
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 48px; gap: 8px; align-items: center;
   padding: 0 var(--gutter); background: var(--bg);
 }
@@ -75,7 +76,7 @@ main:has(#new-form) .group > header { top: var(--tools); }
 
 .group { margin-bottom: 14px; }
 .group > header {
-  position: sticky; top: calc(var(--tools) + var(--bar)); z-index: 2;
+  position: sticky; top: calc(var(--pan) + var(--tools) + var(--bar)); z-index: 2;
   display: flex; align-items: center; gap: 8px;
   padding: 6px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line);
 }
@@ -112,10 +113,10 @@ main:has(#new-form) .group > header { top: var(--tools); }
 
 /* ------------------------------------------------ edit sheet */
 dialog {
-  width: min(560px, 100%); max-width: none; max-height: 92dvh; margin: auto auto 0; padding: 0; border: 0;
+  width: min(560px, 100%); max-width: none; max-height: calc(100dvh - var(--tools)); margin: auto auto 0; padding: 0; border: 0;
   border-radius: 18px 18px 0 0; background: var(--panel); color: var(--text); overflow-y: auto;
 }
-dialog::backdrop { background: rgb(43 37 33 / .5); }
+dialog::backdrop { top: var(--tools, 60px); background: rgb(43 37 33 / .5); } /* the toolbar stays readable */
 dialog[open] { animation: rise .18s ease-out; }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 #edit { display: grid; gap: 6px; padding: 18px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
@@ -146,6 +147,8 @@ fieldset { border: 0; padding: 0; }
   position: fixed; inset-inline: 0; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 5;
   display: grid; justify-items: center; gap: 8px; padding-inline: 12px; pointer-events: none;
 }
+/* Above the keyboard there is only room for the add form, so messages go over the group's title. */
+.short:has(#new-form) .notices { bottom: auto; top: calc(var(--pan) + var(--tools) + 4px); }
 #toast, #state { pointer-events: auto; border-radius: 12px; }
 #toast { display: flex; align-items: center; gap: 6px; background: var(--text); color: var(--panel); padding-inline: 16px 6px; max-width: 100%; }
 #toast span { padding-block: 10px; }

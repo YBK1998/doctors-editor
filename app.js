@@ -1,11 +1,12 @@
 import { FIELDS, clean, newId, readOnline, writeOnline, place, erCount, erFields, erNeeded, merge, describe } from './roster.js';
 import { PUBLIC_KEY } from './key.js';
 
-const FILE = 'https://api.github.com/repos/YBK1998/doctors-data/contents/doctors.csv';
-const KEY = 'doctors-editor.key', DRAFT = 'doctors-editor.draft';
+const REPO = 'https://api.github.com/repos/YBK1998/doctors-data';
+const FILE = `${REPO}/contents/doctors.csv`, LATEST_SAVES = `${REPO}/commits?per_page=100`;
+const KEY = 'doctors-editor.key', DRAFT = 'doctors-editor.draft', MY_DRAFT = `${DRAFT}.${newId()}`;
 const SAVE_AFTER = 1200, RETRY_AFTER = 8000, DEFAULT_ER = 2, MAX_ER = 31;
 
-// The English name is what the file stores and the PC tools expect.
+// The English name is what the file stores and the PC tools expect. The groups follow this order.
 const SPECIALITIES = {
   'Anesthesia': ['التخدير', 'Medical'],
   'Internal Medicine': ['الباطنية', 'Medical'],
@@ -35,23 +36,25 @@ const arabic = s => SPECIALITIES[s]?.[0] ?? (s || 'بلا اختصاص');
 const $ = id => document.getElementById(id);
 const store = {
   get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  keys: () => { try { return Object.keys(localStorage); } catch { return []; } },
   set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
 let key = null;
-let sha = null;       // version of the file `saved` came from
+let sha = null;       // version of the file `saved` came from; null until the list has been opened
 let saved = [];       // the list as it is on GitHub
-let list = [];        // the list as it is on screen
+let list = saved;     // the list as it is on screen
+let sent = null;      // { id, list } of a save GitHub has not answered; it may have arrived all the same
 let undos = [];
 let adding = null;    // speciality whose add form is open
-let draftEr = DEFAULT_ER;
+let draftEr = DEFAULT_ER, draftName = '', draftBranch = '';
 let editing = null;   // id of the doctor in the sheet
 let month = null;     // chosen in the toolbar; until then it is next month
-let saveTimer = 0, saving = false, savedAt = 0, justAdded = null;
+let starting = false, saveTimer = 0, saving = false, savedAt = 0, justAdded = null;
 
 const same = (a, b) => a === b || writeOnline(a) === writeOnline(b);
 const find = id => list.find(d => d.id === id);
-const specialities = () => [...new Set([...list.map(d => d.speciality), ...Object.keys(SPECIALITIES)])];
+const specialities = () => [...new Set([...Object.keys(SPECIALITIES), ...list.map(d => d.speciality)])];
 
 /** For searching: ا/أ/إ/آ, ة/ه and ى/ي count as the same letter. */
 const plain = s => clean(s).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '')
@@ -60,44 +63,64 @@ const plain = s => clean(s).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '')
 /* ---------------------------------------------------------------- GitHub */
 
 class ApiError extends Error {
-  constructor(status) { super(`GitHub answered ${status}`); this.status = status; }
+  constructor(status, wait) { super(`GitHub answered ${status}`); this.status = status; this.wait = wait; }
 }
 
-async function api(init = {}) {
-  const res = await fetch(FILE, {
+async function api(url, init = {}) {
+  const res = await fetch(url, {
     cache: 'no-store',
     ...init,
     headers: { Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-GitHub-Api-Version': '2022-11-28' },
   });
-  if (!res.ok) throw new ApiError(res.status);
-  return res.json();
+  if (res.ok) return res.json();
+  // "Too many requests" can also come as a 403, which otherwise means the key is not allowed.
+  const busy = res.status === 429 || (res.status === 403 && /rate limit/i.test(await res.text().catch(() => '')));
+  throw busy ? new ApiError(429, 1000 * (Number(res.headers.get('retry-after')) || 60)) : new ApiError(res.status, RETRY_AFTER);
 }
 
 const decode = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), c => c.charCodeAt(0)));
 const encode = text => btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(''));
 
 async function fetchList() {
-  const file = await api();
+  const file = await api(FILE);
   return { sha: file.sha, list: readOnline(decode(file.content)) };
 }
 
-/** Takes in the list on GitHub, keeping whatever was changed here and not saved yet. */
-function takeIn(fresh, base, mine) {
-  list = merge(base, mine, fresh.list, 'mine').list;
+/** The messages of the latest saves. Each one the page made carries its id. */
+const latestSaves = async () => (await api(LATEST_SAVES)).map(c => c.commit.message).join('\n');
+
+/** The list on GitHub, and the latest saves if one of these drafts has a save without an answer. */
+const look = drafts => Promise.all([fetchList(), drafts.some(d => d.sent) ? latestSaves() : '']);
+
+/**
+ * Takes in the list on GitHub and puts the unsaved changes on top of it. If an unanswered save did
+ * arrive, only what was changed after it is unsaved: repeating it would undo what others did since.
+ */
+function takeIn([fresh, saves], drafts) {
+  list = drafts.reduce((now, d) => (d.list === d.base ? now
+    : merge(d.sent && saves.includes(d.sent.id) ? d.sent.list : d.base, d.list, now, 'mine').list), fresh.list);
   saved = fresh.list;
   sha = fresh.sha;
+  sent = null;
   if (same(list, saved)) list = saved;
   keepDraft();
 }
 
-/** Unsaved changes survive a closed tab or a lost connection. */
-const keepDraft = () => store.set(DRAFT, list === saved ? null : JSON.stringify({ base: saved, list }));
+const unsaved = () => ({ base: saved, list, sent });
 
-function readDraft() {
-  try {
-    const d = JSON.parse(store.get(DRAFT));
-    return Array.isArray(d?.base) && Array.isArray(d?.list) ? d : null;
-  } catch { return null; }
+/** Unsaved changes survive a closed tab or a lost connection. Every tab keeps its own. */
+const keepDraft = () => store.set(MY_DRAFT, list === saved ? null : JSON.stringify(unsaved()));
+
+/** Unsaved changes from this tab and from tabs that were closed. */
+function readDrafts() {
+  const drafts = [];
+  for (const k of store.keys().filter(k => k.startsWith(DRAFT) && k !== MY_DRAFT)) {
+    try {
+      const d = JSON.parse(store.get(k));
+      if (Array.isArray(d.base) && Array.isArray(d.list)) drafts.push({ ...d, from: k });
+    } catch { /* not readable, so nothing to keep */ }
+  }
+  return list === saved ? drafts : [...drafts, unsaved()];
 }
 
 function scheduleSave(wait = SAVE_AFTER) {
@@ -107,35 +130,42 @@ function scheduleSave(wait = SAVE_AFTER) {
 
 async function save() {
   clearTimeout(saveTimer);
-  if (saving || list === saved) return;
+  if (saving || sha === null || list === saved) return;
   if (same(list, saved)) { list = saved; keepDraft(); showState('حُفظت التغييرات', 'ok'); return; }
   saving = true;
   showState('جارٍ الحفظ…');
   let next = null;
   try {
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0, behind = false; ; attempt++) {
+      if (behind || sent) {
+        const found = await look([unsaved()]);
+        takeIn(found, [unsaved()]);
+        render();
+        if (list === saved) break;
+      }
       const sending = list;
       const lines = describe(saved, sending);
+      sent = { id: newId(), list: sending };
+      keepDraft();
       const body = JSON.stringify({
-        message: [`Website: ${lines.length} change${lines.length === 1 ? '' : 's'}`, '', ...lines.slice(0, 60)].join('\n'),
+        message: [`Website: ${lines.length} change${lines.length === 1 ? '' : 's'}`, '', ...lines.slice(0, 60), '', `Save ${sent.id}`].join('\n'),
         content: encode(writeOnline(sending)),
         sha,
       });
       try {
         // keepalive lets the save finish when the page is closed; browsers cap it at 64 KB
-        const done = await api({ method: 'PUT', body, keepalive: body.length < 60000 });
+        const done = await api(FILE, { method: 'PUT', body, keepalive: body.length < 60000 });
         sha = done.content.sha;
         saved = sending;
+        sent = null;
         savedAt = Date.now();
         break;
       } catch (e) {
+        if (e.status < 500) sent = null; // refused, so it did not arrive
         if (e.status !== 409 || attempt === 4) throw e;
         // The list was changed elsewhere: take that in and save again on top of it.
+        behind = true;
         await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-        const fresh = await fetchList();
-        takeIn(fresh, saved, list);
-        render();
-        if (list === saved) break;
       }
     }
     keepDraft();
@@ -149,7 +179,7 @@ async function save() {
     if (e.status === 403 || e.status === 404) showState('لم تُحفظ التغييرات: هذا الرابط لا يسمح بالتعديل', 'bad');
     else {
       showState('لم تُحفظ التغييرات بعد. ستُعاد المحاولة تلقائياً', 'bad');
-      next = RETRY_AFTER;
+      next = e.wait ?? RETRY_AFTER;
     }
   } finally {
     saving = false;
@@ -268,7 +298,8 @@ function addForm(speciality, doctors) {
 }
 
 function render() {
-  const typed = { name: $('new-name')?.value ?? '', branch: $('new-branch')?.value };
+  if ($('new-name')) draftName = $('new-name').value;
+  if ($('new-branch')) draftBranch = $('new-branch').value;
   const focused = document.activeElement?.id || document.activeElement?.dataset?.k;
   const wanted = plain($('search').value), only = $('pick').value;
 
@@ -291,8 +322,8 @@ function render() {
 
   renderToolbar();
   $('undo').disabled = !undos.length;
-  if ($('new-name')) $('new-name').value = typed.name;
-  if ($('new-branch') && typed.branch) $('new-branch').value = typed.branch;
+  if ($('new-name')) $('new-name').value = draftName;
+  if ($('new-branch') && draftBranch) $('new-branch').value = draftBranch;
   if (focused) ($(focused) ?? document.querySelector(`[data-k="${CSS.escape(focused)}"]`))?.focus({ preventScroll: true });
   if (editing) fillSheet();
 }
@@ -325,8 +356,13 @@ const actions = {
   'new-less': () => { draftEr = Math.max(0, draftEr - 1); render(); },
   'new-more': () => { draftEr = Math.min(MAX_ER, draftEr + 1); render(); },
   'add-open': s => {
-    if (adding !== s) { if ($('new-name')) $('new-name').value = ''; draftEr = DEFAULT_ER; }
-    adding = s;
+    if (adding !== s) {
+      adding = null;
+      render();
+      draftName = draftBranch = '';
+      draftEr = DEFAULT_ER;
+      adding = s;
+    }
     render();
     $('new-name').focus({ preventScroll: true });
     $('new-form').scrollIntoView({ block: 'center' });
@@ -339,6 +375,7 @@ const actions = {
     if (name && !taken) {
       const branch = $('new-branch')?.value ?? list.find(d => d.speciality === adding)?.medical_or_surgical ?? SPECIALITIES[adding]?.[1] ?? '';
       $('new-name').value = '';
+      $('search').value = ''; // or the new doctor would be hidden by it
       add(adding, name, gender, branch);
       $('new-form').scrollIntoView({ block: 'center' });
     }
@@ -356,7 +393,7 @@ $('groups').addEventListener('submit', e => {
   e.preventDefault();
   $('new-error').textContent = clean($('new-name').value) ? 'اختر: إضافة طبيب أو إضافة طبيبة.' : 'اكتب الاسم أولاً.';
 });
-$('search').addEventListener('input', () => { if ($('search').value) $('pick').value = ''; render(); });
+$('search').addEventListener('input', () => { if ($('search').value) $('pick').value = ''; render(); scrollTo(0, 0); });
 $('pick').addEventListener('change', () => { $('search').value = ''; render(); scrollTo(0, 0); });
 $('undo').addEventListener('click', undo);
 $('month').addEventListener('change', () => { month = Number($('month').value); renderToolbar(); });
@@ -365,23 +402,32 @@ $('month').addEventListener('change', () => { month = Number($('month').value); 
 
 const form = $('edit');
 
+let openedIn = '';    // speciality of the doctor when the sheet was opened
+
+/** A text box holding something typed that is not in the list yet. */
+const touched = box => box.value !== box.dataset.was;
+
 function openSheet(id) {
   editing = id;
+  openedIn = find(id).speciality;
   $('name-error').textContent = '';
-  const d = find(id);
-  form.elements.name.value = d.name;
-  form.elements.Notes.value = d.Notes;
+  for (const f of ['name', 'Notes']) form.elements[f].dataset.was = form.elements[f].value;
   fillSheet();
   $('sheet').showModal();
   // The keyboard should not jump up; the ER buttons are what is usually wanted.
   form.querySelector('[data-er="1"]').focus({ preventScroll: true });
 }
 
-/** Everything but the two text boxes, which keep what is being typed. */
+/** Shows the doctor as in the list, except for text that is being typed. */
 function fillSheet() {
   const d = find(editing);
   if (!d) return $('sheet').close(); // removed elsewhere
   const el = form.elements;
+  for (const f of ['name', 'Notes']) {
+    if (touched(el[f]) || el[f].value === d[f]) continue;
+    el[f].value = d[f];
+    el[f].dataset.was = el[f].value;
+  }
   el.speciality.replaceChildren(...specialities().map(s => h('option', { value: s }, arabic(s))));
   el.speciality.value = d.speciality;
   el.gender.value = d.gender;
@@ -401,13 +447,16 @@ function readSheet() {
   const bad = !name ? 'لا يمكن ترك الاسم فارغاً.' : taken ? `هذا الاسم موجود في ${arabic(taken.speciality)}.` : '';
   $('name-error').textContent = bad;
   const both = d.covers_both_colours.toLowerCase() === 'yes';
+  const newName = !bad && touched(el.name) && name !== clean(d.name), newNotes = touched(el.Notes);
+  if (!bad) el.name.dataset.was = el.name.value;
+  el.Notes.dataset.was = el.Notes.value;
   edit(d.id, {
-    name: bad || name === clean(d.name) ? d.name : name,
+    name: newName ? name : d.name,
     gender: el.gender.value || d.gender,
     speciality: el.speciality.value,
     medical_or_surgical: el.medical_or_surgical.value || d.medical_or_surgical,
     covers_both_colours: el.covers_both_colours.checked === both ? d.covers_both_colours : both ? '' : 'yes',
-    Notes: clean(el.Notes.value),
+    Notes: newNotes ? clean(el.Notes.value) : d.Notes,
   });
   return !bad;
 }
@@ -425,7 +474,12 @@ form.addEventListener('click', e => {
   const by = Number(e.target.dataset.er);
   if (by) bump(find(editing), by);
 });
-$('sheet').addEventListener('close', () => { readSheet(); editing = null; });
+$('sheet').addEventListener('close', () => {
+  readSheet();
+  const d = find(editing);
+  editing = null;
+  if (d && d.speciality !== openedIn) toast(`نُقل ${d.name} إلى ${arabic(d.speciality)}`, false);
+});
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 $('sheet-delete').addEventListener('click', () => {
   const id = editing;
@@ -443,7 +497,7 @@ function toast(text, canUndo = true) {
   $('toast-undo').hidden = !canUndo;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, canUndo ? 7000 : 2000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, canUndo ? 7000 : 3000);
 }
 $('toast-undo').addEventListener('click', undo);
 
@@ -453,6 +507,26 @@ function showState(text, kind = '') {
   $('state').hidden = false;
   clearTimeout(stateTimer);
   if (kind === 'ok') stateTimer = setTimeout(() => { $('state').hidden = true; }, 1800);
+}
+
+/* ---------------------------------------------------------------- on-screen keyboard */
+
+const screenNow = window.visualViewport;
+
+/**
+ * An iPhone does not make the page shorter for the keyboard, it pushes it up, and the toolbar with it:
+ * --pan brings it back down. `short` says there is little height left, on any phone.
+ */
+function fitScreen() {
+  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && screenNow.scale < 1.05;
+  const root = document.documentElement;
+  root.style.setProperty('--pan', `${typing ? Math.max(0, Math.round(screenNow.offsetTop)) : 0}px`);
+  root.classList.toggle('short', screenNow.height * screenNow.scale < 520);
+}
+if (screenNow) {
+  for (const what of ['resize', 'scroll']) screenNow.addEventListener(what, fitScreen);
+  for (const what of ['focusin', 'focusout']) document.addEventListener(what, () => requestAnimationFrame(fitScreen));
+  fitScreen();
 }
 
 /* ---------------------------------------------------------------- start */
@@ -474,13 +548,15 @@ function openGate(text, askKey = true) {
 const keyFrom = text => (/#k=([^&\s]+)/.exec(text)?.[1] ?? text).trim();
 
 async function start() {
+  if (starting) return;
   key = PUBLIC_KEY || (store.get(KEY) ?? key);
   if (!key) return openGate('افتح الرابط الذي أُرسل إليك، أو الصقه هنا.');
+  starting = true;
   show('loading');
   try {
-    const fresh = await fetchList();
-    const draft = readDraft();
-    takeIn(fresh, draft?.base ?? fresh.list, draft?.list ?? fresh.list);
+    const drafts = readDrafts();
+    takeIn(await look(drafts), drafts);
+    for (const d of drafts) if (d.from) store.set(d.from, null); // now part of this tab's own
     show('list-view');
     render();
     if (list !== saved) save();
@@ -488,9 +564,10 @@ async function start() {
     if (PUBLIC_KEY && [401, 403, 404].includes(e.status)) openGate(STOPPED, false);
     else if (e.status === 401) openGate('انتهت صلاحية الرابط. اطلب رابطاً جديداً ثم افتحه، أو الصقه هنا.');
     else if (e.status === 403 || e.status === 404) openGate('هذا الرابط لا يفتح القائمة. تأكد من نسخه كاملاً، أو اطلب رابطاً جديداً.');
+    else if (e.status === 429) openGate('الموقع مشغول الآن. أعد المحاولة بعد دقيقة.', false);
     else if (e instanceof TypeError || e.status) openGate('تعذر الاتصال. تحقق من الإنترنت ثم أعد المحاولة.', false);
     else { console.error(e); openGate('تعذرت قراءة القائمة. أخبر من أرسل إليك الرابط.', false); }
-  }
+  } finally { starting = false; }
 }
 
 /** Takes the key out of the address, so it is not left in the history or in a screenshot. */
@@ -513,16 +590,21 @@ $('gate-form').addEventListener('submit', e => {
 });
 $('retry').addEventListener('click', start);
 addEventListener('hashchange', () => { if (takeKeyFromAddress()) start(); });
-addEventListener('online', () => { if (list !== saved) save(); });
+addEventListener('online', () => { if ($('gate').hidden || $('retry').hidden) save(); else start(); });
 
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) return save();
+  if (document.hidden) {
+    if (editing) readSheet(); // text still being typed
+    return save();
+  }
+  if ($('list-view').hidden) return;
+  if (list !== saved) return save();
   // Back on the page: show what was changed elsewhere, unless something is in progress here.
-  if ($('list-view').hidden || saving || list !== saved || editing || Date.now() - savedAt < 10000) return;
+  if (saving || editing || Date.now() - savedAt < 10000) return;
   const before = list;
   try {
     const fresh = await fetchList();
-    if (list === before && !saving && fresh.sha !== sha) { takeIn(fresh, list, list); undos = []; render(); }
+    if (list === before && !saving && fresh.sha !== sha) { takeIn([fresh, ''], []); undos = []; render(); }
   } catch { /* the next save or visit reports it */ }
 });
 
