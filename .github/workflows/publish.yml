@@ -20,6 +20,12 @@ jobs:
       - uses: actions/checkout@v7
       - run: node --test
       - run: mkdir site && cp index.html style.css app.js roster.js key.js site/
+      # Browsers keep files for 10 minutes. New addresses stop them from mixing two releases.
+      - name: Stamp this release
+        run: |
+          sed -i -E "s#\"(style\.css|app\.js)\"#\"\1?v=$GITHUB_RUN_ID\"#" site/index.html
+          sed -i -E "s#'\./(roster|key)\.js'#'./\1.js?v=$GITHUB_RUN_ID'#" site/app.js
+          test "$(cat site/index.html site/app.js | grep -c "?v=$GITHUB_RUN_ID")" = 4
       - name: Add the key
         run: node .github/add-key.mjs site/key.js
         env:

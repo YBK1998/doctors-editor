@@ -63,18 +63,19 @@ export function place(list, doctor) {
   return at < 0 ? [...list, doctor] : [...list.slice(0, at + 1), doctor, ...list.slice(at + 1)];
 }
 
-/** Yes/No and the number are one decision: 0 means no ER. Excel would turn "2-3" into a date. */
-export const erFields = (from, to = from) => ({
-  should_have_er: to > 0 ? 'Yes' : 'No',
-  er_count_range: from < to ? `${from} to ${to}` : String(to),
-});
+/** Yes/No and the number are one decision: 0 means no ER. The number is always a single one, never a range. */
+export const erFields = n => ({ should_have_er: n > 0 ? 'Yes' : 'No', er_count_range: String(n) });
 
-/** [from, to] as the PC tools read it; 0 when the doctor has no ER. */
-export function erRange(d) {
-  if (d.should_have_er.toLowerCase() === 'no') return [0, 0];
-  const n = d.er_count_range.match(/\d+/g)?.map(Number) ?? [];
-  return n.length ? [n[0], n.at(-1)] : [null, null];
+/** The number of ERs, 0 for a doctor without any, null if it was never set. */
+export function erCount(d) {
+  if (d.should_have_er.toLowerCase() === 'no') return 0;
+  const n = d.er_count_range.match(/\d+/g)?.at(-1);
+  return n === undefined ? null : Number(n);
 }
+
+/** What a month needs: 2 doctors in each of the first three segments and 1 at night, every day. */
+const ER_PER_DAY = 7;
+export const erNeeded = (year, month) => new Date(year, month, 0).getDate() * ER_PER_DAY;
 
 /**
  * Three-way merge by id. `base` is what both sides last agreed on.

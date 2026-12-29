@@ -1,4 +1,4 @@
-import { FIELDS, clean, newId, readOnline, writeOnline, place, erFields, erRange, merge, describe } from './roster.js';
+import { FIELDS, clean, newId, readOnline, writeOnline, place, erCount, erFields, erNeeded, merge, describe } from './roster.js';
 import { PUBLIC_KEY } from './key.js';
 
 const FILE = 'https://api.github.com/repos/YBK1998/doctors-data/contents/doctors.csv';
@@ -46,16 +46,12 @@ let undos = [];
 let adding = null;    // speciality whose add form is open
 let draftEr = DEFAULT_ER;
 let editing = null;   // id of the doctor in the sheet
+let month = null;     // chosen in the toolbar; until then it is next month
 let saveTimer = 0, saving = false, savedAt = 0, justAdded = null;
 
 const same = (a, b) => a === b || writeOnline(a) === writeOnline(b);
 const find = id => list.find(d => d.id === id);
 const specialities = () => [...new Set([...list.map(d => d.speciality), ...Object.keys(SPECIALITIES)])];
-
-function count(n) {
-  const form = new Intl.PluralRules('ar').select(n);
-  return { zero: 'لا أطباء', one: 'طبيب واحد', two: 'طبيبان', few: `${n} أطباء`, many: `${n} طبيباً`, other: `${n} طبيب` }[form];
-}
 
 /** For searching: ا/أ/إ/آ, ة/ه and ى/ي count as the same letter. */
 const plain = s => clean(s).toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '')
@@ -240,20 +236,20 @@ function icon(name) {
   return svg;
 }
 
-const rangeText = ([from, to]) => (to === null ? '؟' : to === 0 ? 'بلا' : from === to ? String(to) : `${from}-${to}`);
+const erText = n => (n === null ? '؟' : n === 0 ? 'بلا' : String(n));
 
-function stepper(range, minus, plus, who) {
+function stepper(n, minus, plus, who) {
   return h('span', { class: 'step', role: 'group', 'aria-label': `خفارات الطوارئ، ${who}` },
-    h('button', { type: 'button', 'data-k': minus, 'aria-label': 'إنقاص', disabled: !range[1] }, '−'),
-    h('output', { class: range[1] ? '' : 'none' }, rangeText(range)),
-    h('button', { type: 'button', 'data-k': plus, 'aria-label': 'زيادة', disabled: range[1] >= MAX_ER }, '+'));
+    h('button', { type: 'button', 'data-k': minus, 'aria-label': 'إنقاص', disabled: !n }, '−'),
+    h('output', { class: n ? '' : 'none' }, erText(n)),
+    h('button', { type: 'button', 'data-k': plus, 'aria-label': 'زيادة', disabled: n >= MAX_ER }, '+'));
 }
 
 const row = d => h('li', { class: d.id === justAdded ? 'row new' : 'row' },
   h('button', { type: 'button', class: 'del', 'data-k': `del:${d.id}`, 'aria-label': `حذف ${d.name}` }, icon('trash')),
   h('button', { type: 'button', class: 'who', 'data-k': `open:${d.id}`, 'aria-label': `تعديل ${d.name}` },
     h('bdi', {}, d.name), d.Notes ? h('bdi', { class: 'note' }, d.Notes) : null),
-  stepper(erRange(d), `less:${d.id}`, `more:${d.id}`, d.name));
+  stepper(erCount(d), `less:${d.id}`, `more:${d.id}`, d.name));
 
 function addForm(speciality, doctors) {
   const branches = new Set(doctors.map(d => d.medical_or_surgical));
@@ -264,7 +260,7 @@ function addForm(speciality, doctors) {
       ? h('select', { id: 'new-branch', 'aria-label': 'الفرع' },
         h('option', { value: 'Medical' }, 'باطني (أصفر)'), h('option', { value: 'Surgical' }, 'جراحي (أخضر)'))
       : null,
-    h('div', { class: 'line' }, h('span', {}, 'خفارات الطوارئ'), stepper([draftEr, draftEr], 'new-less:', 'new-more:', 'الطبيب الجديد')),
+    h('div', { class: 'line' }, h('span', {}, 'خفارات الطوارئ'), stepper(draftEr, 'new-less:', 'new-more:', 'الطبيب الجديد')),
     h('div', { class: 'two' },
       h('button', { type: 'button', class: 'primary', 'data-k': 'add:Male' }, 'إضافة طبيب'),
       h('button', { type: 'button', class: 'primary', 'data-k': 'add:Female' }, 'إضافة طبيبة')),
@@ -293,7 +289,7 @@ function render() {
   }).filter(Boolean);
   $('groups').replaceChildren(...(groups.length ? groups : [h('p', { class: 'empty' }, 'لا يوجد طبيب بهذا الاسم.')]));
 
-  $('total').textContent = count(list.length);
+  renderToolbar();
   $('undo').disabled = !undos.length;
   if ($('new-name')) $('new-name').value = typed.name;
   if ($('new-branch') && typed.branch) $('new-branch').value = typed.branch;
@@ -301,11 +297,25 @@ function render() {
   if (editing) fillSheet();
 }
 
-const bump = (d, by) => {
-  const [from, to] = erRange(d);
-  const move = n => Math.min(MAX_ER, Math.max(0, (n ?? 0) + by));
-  edit(d.id, erFields(move(from), move(to)));
-};
+/** The totals for the chosen month. Part of every render, so they follow each change. */
+function renderToolbar() {
+  const now = new Date(), thisMonth = now.getMonth() + 1;
+  const m = month ?? (thisMonth % 12) + 1;
+  // A month that has passed this year means next year's; it matters for February.
+  const needed = erNeeded(now.getFullYear() + (m < thisMonth ? 1 : 0), m);
+  const total = list.reduce((sum, d) => sum + (erCount(d) ?? 0), 0);
+  const of = branch => list.filter(d => d.medical_or_surgical === branch).length;
+  if (!$('month').options.length) $('month').append(...Array.from({ length: 12 }, (_, i) => h('option', { value: String(i + 1) }, String(i + 1))));
+  $('month').value = String(m);
+  $('n-all').textContent = list.length;
+  $('n-medical').textContent = of('Medical');
+  $('n-surgical').textContent = of('Surgical');
+  $('n-er').textContent = `${total} / ${needed}`;
+  $('er-gap').textContent = total === needed ? 'الخفارات مكتملة' : total < needed ? `الخفارات: ينقص ${needed - total}` : `الخفارات: تزيد ${total - needed}`;
+  $('ers').className = total === needed ? 'full' : total > needed ? 'over' : '';
+}
+
+const bump = (d, by) => edit(d.id, erFields(Math.min(MAX_ER, Math.max(0, (erCount(d) ?? 0) + by))));
 
 const actions = {
   del: remove,
@@ -349,6 +359,7 @@ $('groups').addEventListener('submit', e => {
 $('search').addEventListener('input', () => { if ($('search').value) $('pick').value = ''; render(); });
 $('pick').addEventListener('change', () => { $('search').value = ''; render(); scrollTo(0, 0); });
 $('undo').addEventListener('click', undo);
+$('month').addEventListener('change', () => { month = Number($('month').value); renderToolbar(); });
 
 /* ---------------------------------------------------------------- edit sheet */
 
@@ -363,7 +374,7 @@ function openSheet(id) {
   fillSheet();
   $('sheet').showModal();
   // The keyboard should not jump up; the ER buttons are what is usually wanted.
-  form.querySelector('[data-er="to+1"]').focus({ preventScroll: true });
+  form.querySelector('[data-er="1"]').focus({ preventScroll: true });
 }
 
 /** Everything but the two text boxes, which keep what is being typed. */
@@ -376,9 +387,8 @@ function fillSheet() {
   el.gender.value = d.gender;
   el.medical_or_surgical.value = d.medical_or_surgical;
   el.covers_both_colours.checked = d.covers_both_colours.toLowerCase() === 'yes';
-  const [from, to] = erRange(d);
-  $('er-from').textContent = from ?? '؟';
-  $('er-to').textContent = to ?? '؟';
+  $('er-now').textContent = erText(erCount(d));
+  $('er-now').className = erCount(d) ? '' : 'none';
 }
 
 /** Applies what is in the form. False if the name cannot be used. */
@@ -412,14 +422,8 @@ form.addEventListener('change', e => {
 });
 form.addEventListener('submit', e => { if (!readSheet()) { e.preventDefault(); form.elements.name.focus(); } });
 form.addEventListener('click', e => {
-  const [, end, sign] = /^(from|to)([+-])1$/.exec(e.target.dataset.er ?? '') ?? [];
-  if (!end) return;
-  let [from, to] = erRange(find(editing)).map(n => n ?? 0);
-  const move = n => Math.min(MAX_ER, Math.max(0, n + (sign === '+' ? 1 : -1)));
-  // One end pushes the other only when it passes it.
-  if (end === 'from') { from = move(from); to = Math.max(from, to); }
-  else { to = move(to); from = Math.min(from, to); }
-  edit(editing, erFields(from, to));
+  const by = Number(e.target.dataset.er);
+  if (by) bump(find(editing), by);
 });
 $('sheet').addEventListener('close', () => { readSheet(); editing = null; });
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });

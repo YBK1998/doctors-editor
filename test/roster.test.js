@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FIELDS, describe, erFields, erRange, merge, parseCsv, place, readOnline, repeated, writeCsv, writeOnline } from '../roster.js';
+import { FIELDS, describe, erCount, erFields, erNeeded, merge, parseCsv, place, readOnline, repeated, writeCsv, writeOnline } from '../roster.js';
 
 const doc = (id, name, more = {}) => ({
   ...Object.fromEntries(FIELDS.map(f => [f, ''])), id, name, gender: 'Male', speciality: 'ENT', should_have_er: 'Yes', er_count_range: '2', ...more,
@@ -21,13 +21,15 @@ test('the online list comes back as it was', () => {
   assert.throws(() => readOnline('name\nعلي\n'), /'id'/);
 });
 
-test('ER range', () => {
+test('ER count is one number', () => {
   assert.deepEqual(erFields(0), { should_have_er: 'No', er_count_range: '0' });
-  assert.deepEqual(erFields(2, 3), { should_have_er: 'Yes', er_count_range: '2 to 3' });
-  assert.deepEqual(erRange(doc('1', 'x', erFields(2, 3))), [2, 3]);
-  assert.deepEqual(erRange(doc('1', 'x', erFields(4))), [4, 4]);
-  assert.deepEqual(erRange(doc('1', 'x', { should_have_er: 'No', er_count_range: '' })), [0, 0]);
-  assert.deepEqual(erRange(doc('1', 'x', { er_count_range: '' })), [null, null]);
+  assert.deepEqual(erFields(4), { should_have_er: 'Yes', er_count_range: '4' });
+  const count = (er_count_range, should_have_er = 'Yes') => erCount(doc('1', 'x', { er_count_range, should_have_er }));
+  assert.deepEqual([count('4'), count('0'), count('10'), count('2-3'), count(''), count('', 'No'), count('2', 'No')], [4, 0, 10, 3, null, 0, 0]);
+});
+
+test('ERs a month needs', () => {
+  assert.deepEqual([erNeeded(2027, 1), erNeeded(2027, 2), erNeeded(2028, 2), erNeeded(2027, 4)], [217, 196, 203, 210]);
 });
 
 test('merge takes changes from both sides', () => {

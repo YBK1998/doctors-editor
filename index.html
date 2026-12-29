@@ -19,10 +19,14 @@
 </svg>
 
 <main id="list-view" hidden>
-  <header class="top">
-    <h1>قائمة الأطباء</h1>
-    <p id="total"></p>
-  </header>
+  <h1 class="unseen">قائمة الأطباء</h1>
+  <section class="tools" aria-label="ملخص الشهر">
+    <p><select id="month" aria-label="الشهر"></select><label for="month">الشهر</label></p>
+    <p><b id="n-all"></b><span>الأطباء</span></p>
+    <p><b id="n-medical"></b><span>باطني</span></p>
+    <p><b id="n-surgical"></b><span>جراحي</span></p>
+    <p id="ers"><b id="n-er" dir="ltr"></b><span id="er-gap"></span></p>
+  </section>
   <div class="bar">
     <select id="pick" aria-label="الاختصاص"></select>
     <input id="search" type="search" placeholder="بحث بالاسم" aria-label="بحث بالاسم" autocomplete="off" enterkeyhint="search">
@@ -53,12 +57,7 @@
 
     <fieldset class="er">
       <legend>عدد خفارات الطوارئ</legend>
-      <div class="ends">
-        <span>من</span>
-        <span class="step"><button type="button" data-er="from-1" aria-label="إنقاص الحد الأدنى">−</button><output id="er-from"></output><button type="button" data-er="from+1" aria-label="زيادة الحد الأدنى">+</button></span>
-        <span>إلى</span>
-        <span class="step"><button type="button" data-er="to-1" aria-label="إنقاص الحد الأعلى">−</button><output id="er-to"></output><button type="button" data-er="to+1" aria-label="زيادة الحد الأعلى">+</button></span>
-      </div>
+      <span class="step"><button type="button" data-er="-1" aria-label="إنقاص">−</button><output id="er-now"></output><button type="button" data-er="1" aria-label="زيادة">+</button></span>
       <p class="hint">صفر يعني أن الطبيب بلا خفارات طوارئ.</p>
     </fieldset>
 
