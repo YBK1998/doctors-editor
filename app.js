@@ -68,7 +68,7 @@ async function api(init = {}) {
   const res = await fetch(FILE, {
     cache: 'no-store',
     ...init,
-    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${key}`, 'X-GitHub-Api-Version': '2022-11-28' },
+    headers: { Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-GitHub-Api-Version': '2022-11-28' },
   });
   if (!res.ok) throw new ApiError(res.status);
   return res.json();
