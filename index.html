@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>قائمة الأطباء</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#efeae4">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a8502f'/%3E%3Cpath d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='%23faf7f3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg hidden>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3"/></symbol>
+</svg>
+
+<main id="list-view" hidden>
+  <header class="top">
+    <h1>قائمة الأطباء</h1>
+    <p id="total"></p>
+  </header>
+  <div class="bar">
+    <select id="pick" aria-label="الاختصاص"></select>
+    <input id="search" type="search" placeholder="بحث بالاسم" aria-label="بحث بالاسم" autocomplete="off" enterkeyhint="search">
+    <button id="undo" type="button" class="icon" aria-label="تراجع عن آخر تغيير" disabled><svg><use href="#i-undo"/></svg></button>
+  </div>
+  <div id="groups"></div>
+</main>
+
+<section id="gate" class="gate" hidden>
+  <h1>قائمة الأطباء</h1>
+  <p id="gate-text"></p>
+  <form id="gate-form">
+    <label for="key">الرابط أو المفتاح</label>
+    <input id="key" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <button class="primary">فتح القائمة</button>
+  </form>
+  <button id="retry" type="button" class="primary" hidden>إعادة المحاولة</button>
+</section>
+
+<p id="loading" class="loading">جارٍ فتح القائمة…</p>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <form id="edit" method="dialog" autocomplete="off">
+    <h2 id="sheet-title">تعديل الطبيب</h2>
+    <label for="f-name">الاسم</label>
+    <input id="f-name" name="name">
+    <p id="name-error" class="error" role="alert"></p>
+
+    <fieldset class="er">
+      <legend>عدد خفارات الطوارئ</legend>
+      <div class="ends">
+        <span>من</span>
+        <span class="step"><button type="button" data-er="from-1" aria-label="إنقاص الحد الأدنى">−</button><output id="er-from"></output><button type="button" data-er="from+1" aria-label="زيادة الحد الأدنى">+</button></span>
+        <span>إلى</span>
+        <span class="step"><button type="button" data-er="to-1" aria-label="إنقاص الحد الأعلى">−</button><output id="er-to"></output><button type="button" data-er="to+1" aria-label="زيادة الحد الأعلى">+</button></span>
+      </div>
+      <p class="hint">صفر يعني أن الطبيب بلا خفارات طوارئ.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>الجنس</legend>
+      <div class="seg">
+        <label><input type="radio" name="gender" value="Male"><span>ذكر</span></label>
+        <label><input type="radio" name="gender" value="Female"><span>أنثى</span></label>
+      </div>
+    </fieldset>
+
+    <label for="f-speciality">الاختصاص</label>
+    <select id="f-speciality" name="speciality"></select>
+
+    <fieldset>
+      <legend>الفرع</legend>
+      <div class="seg">
+        <label><input type="radio" name="medical_or_surgical" value="Medical"><span>باطني (أصفر)</span></label>
+        <label><input type="radio" name="medical_or_surgical" value="Surgical"><span>جراحي (أخضر)</span></label>
+      </div>
+    </fieldset>
+
+    <label class="check"><input type="checkbox" name="covers_both_colours"><span>يغطي الأصفر والأخضر معاً</span></label>
+
+    <label for="f-notes">ملاحظات</label>
+    <textarea id="f-notes" name="Notes" rows="2" dir="auto"></textarea>
+
+    <div class="actions">
+      <button class="primary" value="done">تم</button>
+      <button type="button" id="sheet-delete" class="danger">حذف الطبيب</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="notices">
+  <div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo" type="button">تراجع</button></div>
+  <div id="state" role="status" hidden></div>
+</div>
+
+<noscript>تحتاج هذه الصفحة إلى تشغيل JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
