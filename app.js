@@ -1,4 +1,5 @@
 import { FIELDS, clean, newId, readOnline, writeOnline, place, erFields, erRange, merge, describe } from './roster.js';
+import { PUBLIC_KEY } from './key.js';
 
 const FILE = 'https://api.github.com/repos/YBK1998/doctors-data/contents/doctors.csv';
 const KEY = 'doctors-editor.key', DRAFT = 'doctors-editor.draft';
@@ -27,6 +28,8 @@ const SPECIALITIES = {
   'Urology': ['البولية', 'Surgical'],
   'Emergency Medicine': ['طب الطوارئ', 'Medical'],
 };
+const STOPPED = 'الموقع متوقف مؤقتاً. أخبر المسؤول عن القائمة، وستبقى تغييراتك محفوظة على هذا الجهاز.';
+
 const arabic = s => SPECIALITIES[s]?.[0] ?? (s || 'بلا اختصاص');
 
 const $ = id => document.getElementById(id);
@@ -143,7 +146,10 @@ async function save() {
     if (list === saved) showState('حُفظت التغييرات', 'ok');
     else next = 0;
   } catch (e) {
-    if (e.status === 401) return openGate('انتهت صلاحية الرابط. اطلب رابطاً جديداً، وستُحفظ تغييراتك عند فتحه على هذا الجهاز.');
+    if (e.status === 401) {
+      return PUBLIC_KEY ? openGate(STOPPED, false)
+        : openGate('انتهت صلاحية الرابط. اطلب رابطاً جديداً، وستُحفظ تغييراتك عند فتحه على هذا الجهاز.');
+    }
     if (e.status === 403 || e.status === 404) showState('لم تُحفظ التغييرات: هذا الرابط لا يسمح بالتعديل', 'bad');
     else {
       showState('لم تُحفظ التغييرات بعد. ستُعاد المحاولة تلقائياً', 'bad');
@@ -464,7 +470,7 @@ function openGate(text, askKey = true) {
 const keyFrom = text => (/#k=([^&\s]+)/.exec(text)?.[1] ?? text).trim();
 
 async function start() {
-  key = store.get(KEY) ?? key;
+  key = PUBLIC_KEY || (store.get(KEY) ?? key);
   if (!key) return openGate('افتح الرابط الذي أُرسل إليك، أو الصقه هنا.');
   show('loading');
   try {
@@ -475,7 +481,8 @@ async function start() {
     render();
     if (list !== saved) save();
   } catch (e) {
-    if (e.status === 401) openGate('انتهت صلاحية الرابط. اطلب رابطاً جديداً ثم افتحه، أو الصقه هنا.');
+    if (PUBLIC_KEY && [401, 403, 404].includes(e.status)) openGate(STOPPED, false);
+    else if (e.status === 401) openGate('انتهت صلاحية الرابط. اطلب رابطاً جديداً ثم افتحه، أو الصقه هنا.');
     else if (e.status === 403 || e.status === 404) openGate('هذا الرابط لا يفتح القائمة. تأكد من نسخه كاملاً، أو اطلب رابطاً جديداً.');
     else if (e instanceof TypeError || e.status) openGate('تعذر الاتصال. تحقق من الإنترنت ثم أعد المحاولة.', false);
     else { console.error(e); openGate('تعذرت قراءة القائمة. أخبر من أرسل إليك الرابط.', false); }
@@ -485,8 +492,10 @@ async function start() {
 /** Takes the key out of the address, so it is not left in the history or in a screenshot. */
 function takeKeyFromAddress() {
   if (!location.hash.startsWith('#k=')) return false;
-  key = keyFrom(location.hash);
-  store.set(KEY, key);
+  if (!PUBLIC_KEY) {
+    key = keyFrom(location.hash);
+    store.set(KEY, key);
+  }
   history.replaceState(null, '', location.pathname);
   return true;
 }
